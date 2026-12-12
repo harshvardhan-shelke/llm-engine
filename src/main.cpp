@@ -1,0 +1,223 @@
+// llm-engine v0: naive, single-threaded, fp32 Llama inference.
+// Goal of this phase: match the NumPy reference (golden/ files) exactly. Speed comes later.
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+// ------------------------------------------------------------------ model
+struct Config {
+    int dim, hidden_dim, n_layers, n_heads, n_kv_heads, vocab_size, seq_len;
+};
+
+struct Weights {
+    const float *tok_emb, *rms_att, *wq, *wk, *wv, *wo, *rms_ffn, *w1, *w2, *w3, *rms_final, *wcls;
+};
+
+struct Model {
+    Config c;
+    Weights w;
+    int head_size, kv_dim;
+    void* map;
+    size_t file_size;
+};
+
+// Maps the checkpoint into memory and points each weight at its place in the file.
+// Same order as load_checkpoint() in reference.py.
+bool load_model(const char* path, Model& m) {
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) { perror("open"); return false; }
+    struct stat st;
+    fstat(fd, &st);
+    m.file_size = st.st_size;
+    m.map = mmap(nullptr, m.file_size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (m.map == MAP_FAILED) { perror("mmap"); return false; }
+
+    const int32_t* h = (const int32_t*)m.map;
+    Config& c = m.c;
+    c.dim = h[0]; c.hidden_dim = h[1]; c.n_layers = h[2]; c.n_heads = h[3];
+    c.n_kv_heads = h[4];
+    bool shared = h[5] > 0;
+    c.vocab_size = std::abs(h[5]);
+    c.seq_len = h[6];
+    m.head_size = c.dim / c.n_heads;
+    m.kv_dim = c.n_kv_heads * m.head_size;
+
+    const float* p = (const float*)((const char*)m.map + 7 * sizeof(int32_t));
+    size_t L = c.n_layers, D = c.dim, H = c.hidden_dim, V = c.vocab_size, KV = m.kv_dim;
+    Weights& w = m.w;
+    w.tok_emb = p;   p += V * D;
+    w.rms_att = p;   p += L * D;
+    w.wq = p;        p += L * D * D;
+    w.wk = p;        p += L * KV * D;
+    w.wv = p;        p += L * KV * D;
+    w.wo = p;        p += L * D * D;
+    w.rms_ffn = p;   p += L * D;
+    w.w1 = p;        p += L * H * D;
+    w.w2 = p;        p += L * D * H;
+    w.w3 = p;        p += L * H * D;
+    w.rms_final = p; p += D;
+    p += (size_t)c.seq_len * (m.head_size / 2) * 2;  // skip legacy RoPE tables
+    w.wcls = shared ? w.tok_emb : p;
+    if (!shared) p += V * D;
+
+    size_t used = (const char*)p - (const char*)m.map;
+    if (used != m.file_size) {
+        fprintf(stderr, "layout mismatch: parsed %zu bytes, file has %zu\n", used, m.file_size);
+        return false;
+    }
+    return true;
+}
+
+// ---------------------------------------------------------- golden checker
+std::vector<float> read_bin(const std::string& path) {
+    std::vector<float> v;
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f) return v;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    v.resize(n / sizeof(float));
+    if (fread(v.data(), sizeof(float), v.size(), f) != v.size()) v.clear();
+    fclose(f);
+    return v;
+}
+
+// Compares `got` to golden/<name>.bin and prints PASS/FAIL with the max absolute difference.
+bool check(const char* name, const float* got, float tol = 1e-3f) {
+    std::vector<float> ref = read_bin(std::string("golden/") + name + ".bin");
+    if (ref.empty()) { printf("[SKIP] %s (no golden file)\n", name); return false; }
+    float maxd = 0;
+    for (size_t i = 0; i < ref.size(); i++) maxd = std::fmax(maxd, std::fabs(got[i] - ref[i]));
+    bool ok = maxd < tol;
+    printf("[%s] %-22s max|diff| = %g\n", ok ? "PASS" : "FAIL", name, maxd);
+    return ok;
+}
+
+// -------------------------------------------------------------- run state
+struct RunState {
+    std::vector<float> x, xb, xb2, q, k, v, att, hb, hb2, logits, kcache, vcache;
+    RunState(const Model& m) {
+        const Config& c = m.c;
+        x.resize(c.dim); xb.resize(c.dim); xb2.resize(c.dim); q.resize(c.dim);
+        k.resize(m.kv_dim); v.resize(m.kv_dim);
+        att.resize(c.seq_len);
+        hb.resize(c.hidden_dim); hb2.resize(c.hidden_dim);
+        logits.resize(c.vocab_size);
+        kcache.assign((size_t)c.n_layers * c.seq_len * m.kv_dim, 0.f);
+        vcache.assign((size_t)c.n_layers * c.seq_len * m.kv_dim, 0.f);
+    }
+};
+
+// ------------------------------------------------------------------- ops
+// o = w * (x / sqrt(mean(x^2) + 1e-5)).  Must also work when o == x (in place).
+void rmsnorm(float* o, const float* x, const float* w, int n) {
+    // TODO 1
+}
+
+// out[i] = dot(W[i, :], x) for i in [0, d).  W is row-major (d x n).
+void matvec(float* out, const float* x, const float* W, int n, int d) {
+    // TODO 2
+}
+
+// softmax in place over x[0..n). Subtract the max first for numerical stability.
+void softmax(float* x, int n) {
+    // TODO 3
+}
+
+// Rotate consecutive pairs (v[i], v[i+1]) for i = 0,2,4,... inside every head.
+//   head_dim = i % head_size;  freq = 1 / 10000^(head_dim / head_size);  angle = pos * freq
+//   v[i]   = v0*cos - v1*sin
+//   v[i+1] = v0*sin + v1*cos
+void rope(float* vec, int len, int pos, int head_size) {
+    // TODO 4
+}
+
+// ---------------------------------------------------------------- forward
+float* forward(const Model& m, RunState& s, int token, int pos) {
+    const Config& c = m.c;
+    const Weights& w = m.w;
+    const int dim = c.dim, hs = m.head_size, kv_dim = m.kv_dim, hidden = c.hidden_dim;
+    const int group = c.n_heads / c.n_kv_heads;
+
+    memcpy(s.x.data(), w.tok_emb + (size_t)token * dim, dim * sizeof(float));
+    if (pos == 0) check("pos0_embed", s.x.data());
+
+    for (int l = 0; l < c.n_layers; l++) {
+        const float* rms_att = w.rms_att + (size_t)l * dim;
+        const float* wq = w.wq + (size_t)l * dim * dim;
+        const float* wk = w.wk + (size_t)l * kv_dim * dim;
+        const float* wv = w.wv + (size_t)l * kv_dim * dim;
+        const float* wo = w.wo + (size_t)l * dim * dim;
+        const float* rms_ffn = w.rms_ffn + (size_t)l * dim;
+        const float* w1 = w.w1 + (size_t)l * hidden * dim;
+        const float* w2 = w.w2 + (size_t)l * dim * hidden;
+        const float* w3 = w.w3 + (size_t)l * hidden * dim;
+        float* kc = s.kcache.data() + (size_t)l * c.seq_len * kv_dim;  // [pos][kv_dim]
+        float* vc = s.vcache.data() + (size_t)l * c.seq_len * kv_dim;
+
+        // TODO 5: xb = rmsnorm(x, rms_att)
+        // TODO 6: q = wq @ xb,  k = wk @ xb,  v = wv @ xb
+        // TODO 7: rope(q), rope(k)
+        // TODO 8: copy k and v into kc/vc at row `pos`
+        // TODO 9: attention. For each head h (kv head = h / group):
+        //           scores[t] = dot(q_h, K[t]) / sqrt(hs)  for t in 0..pos
+        //           softmax(scores);  out_h = sum_t scores[t] * V[t]  -> into s.xb2
+        // TODO 10: x += wo @ xb2
+        if (pos == 0 && l == 0) check("pos0_l0_after_attn", s.x.data());
+
+        // TODO 11: xb = rmsnorm(x, rms_ffn)
+        // TODO 12: hb = w1 @ xb;  hb2 = w3 @ xb;  hb = silu(hb) * hb2     (silu(a) = a / (1 + e^-a))
+        // TODO 13: x += w2 @ hb
+        if (pos == 0 && l == 0) check("pos0_l0_after_ffn", s.x.data());
+    }
+
+    // TODO 14: x = rmsnorm(x, rms_final);  logits = wcls @ x
+    return s.logits.data();
+}
+
+// ------------------------------------------------------------------- main
+std::vector<int> read_line_ints(FILE* f) {
+    std::vector<int> v;
+    char buf[1 << 16];
+    if (!fgets(buf, sizeof buf, f)) return v;
+    char* p = buf;
+    char* end;
+    for (long x = strtol(p, &end, 10); end != p; x = strtol(p, &end, 10)) { v.push_back((int)x); p = end; }
+    return v;
+}
+
+int main(int argc, char** argv) {
+    if (argc < 2) { fprintf(stderr, "usage: %s model.bin\n", argv[0]); return 1; }
+    Model m;
+    if (!load_model(argv[1], m)) return 1;
+    printf("dim=%d hidden=%d layers=%d heads=%d kv_heads=%d vocab=%d seq_len=%d\n", m.c.dim,
+           m.c.hidden_dim, m.c.n_layers, m.c.n_heads, m.c.n_kv_heads, m.c.vocab_size, m.c.seq_len);
+
+    FILE* f = fopen("golden/tokens.txt", "r");
+    if (!f) { fprintf(stderr, "run reference.py first (golden/tokens.txt missing)\n"); return 1; }
+    std::vector<int> prompt = read_line_ints(f), gen = read_line_ints(f);
+    fclose(f);
+    // token fed at pos 0 is the BOS; at pos p it is the token generated at pos p-1
+    std::vector<int> input = {prompt[0]};
+    input.insert(input.end(), gen.begin(), gen.end());
+
+    RunState s(m);
+    int fails = 0, n_test = 8;
+    for (int pos = 0; pos < n_test && pos < (int)input.size(); pos++) {
+        float* logits = forward(m, s, input[pos], pos);
+        char name[32];
+        snprintf(name, sizeof name, "logits_pos%d", pos);
+        if (!check(name, logits)) fails++;
+    }
+    printf(fails ? "\n%d check(s) failed\n" : "\nALL GOOD: matches the NumPy reference\n", fails);
+    return fails != 0;
+}

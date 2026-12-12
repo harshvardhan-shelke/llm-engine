@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 3.16)
+project(llm_engine CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+# correctness first: -O2 with debug info, no fast-math yet
+set(CMAKE_CXX_FLAGS_RELEASE "-O2 -g")
+add_executable(engine src/main.cpp)
+target_compile_options(engine PRIVATE -Wall -Wextra)
