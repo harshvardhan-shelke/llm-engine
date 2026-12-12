@@ -1,0 +1,4 @@
+*.bin
+golden/
+__pycache__/
+build/
