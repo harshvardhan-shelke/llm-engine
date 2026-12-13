@@ -197,9 +197,17 @@ float* forward(const Model& m, RunState& s, int token, int pos) {
         float* vc = s.vcache.data() + (size_t)l * c.seq_len * kv_dim;
 
         // TODO 5: xb = rmsnorm(x, rms_att)
+        rmsnorm(s.xb.data(), s.x.data(), rms_att, dim);
         // TODO 6: q = wq @ xb,  k = wk @ xb,  v = wv @ xb
+        matvec(s.q.data(), s.xb.data(), wq, dim, dim);
+        matvec(s.k.data(), s.xb.data(), wk, dim, kv_dim);
+        matvec(s.v.data(), s.xb.data(), wv, dim, kv_dim);
         // TODO 7: rope(q), rope(k)
+        rope(s.q.data(), dim, pos, hs);
+        rope(s.k.data(), kv_dim, pos, hs);
         // TODO 8: copy k and v into kc/vc at row `pos`
+        memcpy(kc + (size_t)pos * kv_dim, s.k.data(), kv_dim * sizeof(float));
+        memcpy(vc + (size_t)pos * kv_dim, s.v.data(), kv_dim * sizeof(float));
         // TODO 9: attention. For each head h (kv head = h / group):
         //           scores[t] = dot(q_h, K[t]) / sqrt(hs)  for t in 0..pos
         //           softmax(scores);  out_h = sum_t scores[t] * V[t]  -> into s.xb2
