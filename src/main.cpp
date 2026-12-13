@@ -211,9 +211,40 @@ float* forward(const Model& m, RunState& s, int token, int pos) {
         // TODO 9: attention. For each head h (kv head = h / group):
         //           scores[t] = dot(q_h, K[t]) / sqrt(hs)  for t in 0..pos
         //           softmax(scores);  out_h = sum_t scores[t] * V[t]  -> into s.xb2
-        // TODO 10: x += wo @ xb2
-        if (pos == 0 && l == 0) check("pos0_l0_after_attn", s.x.data());
+        for (int h = 0; h < c.n_heads; h++) {
+    int kvh = h / group;
+    const float* qh = s.q.data() + h * hs;
 
+    // scores against every cached key, positions 0..pos
+    for (int t = 0; t <= pos; t++) {
+        const float* kt = kc + (size_t)t * kv_dim + kvh * hs;
+        float score = 0.0f;
+        for (int i = 0; i < hs; i++) {
+            score += qh[i] * kt[i];
+        }
+        s.att[t] = score / sqrtf((float)hs);
+    }
+
+    softmax(s.att.data(), pos + 1);
+
+    // weighted sum of the cached values
+    float* oh = s.xb2.data() + h * hs;
+    for (int i = 0; i < hs; i++) {
+        oh[i] = 0.0f;
+    }
+    for (int t = 0; t <= pos; t++) {
+        const float* vt = vc + (size_t)t * kv_dim + kvh * hs;
+        for (int i = 0; i < hs; i++) {
+            oh[i] += s.att[t] * vt[i];
+        }
+    }
+}
+        // TODO 10: x += wo @ xb2
+        matvec(s.xb.data(), s.xb2.data(), wo, dim, dim);
+        for (int i = 0; i < dim; i++) {
+            s.x[i] += s.xb[i];
+        }
+        if (pos == 0 && l == 0) check("pos0_l0_after_attn", s.x.data());
         // TODO 11: xb = rmsnorm(x, rms_ffn)
         // TODO 12: hb = w1 @ xb;  hb2 = w3 @ xb;  hb = silu(hb) * hb2     (silu(a) = a / (1 + e^-a))
         // TODO 13: x += w2 @ hb
