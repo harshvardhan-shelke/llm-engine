@@ -246,12 +246,25 @@ float* forward(const Model& m, RunState& s, int token, int pos) {
         }
         if (pos == 0 && l == 0) check("pos0_l0_after_attn", s.x.data());
         // TODO 11: xb = rmsnorm(x, rms_ffn)
+        rmsnorm(s.xb.data(), s.x.data(), rms_ffn, dim);
         // TODO 12: hb = w1 @ xb;  hb2 = w3 @ xb;  hb = silu(hb) * hb2     (silu(a) = a / (1 + e^-a))
+        matvec(s.hb.data(),  s.xb.data(), w1, dim, hidden);
+        matvec(s.hb2.data(), s.xb.data(), w3, dim, hidden);
+        for (int i = 0; i < hidden; i++) {
+            float a = s.hb[i];
+            s.hb[i] = (a / (1.0f + expf(-a))) * s.hb2[i];
+        }
         // TODO 13: x += w2 @ hb
+        matvec(s.xb.data(), s.hb.data(), w2, hidden, dim);
+        for (int i = 0; i < dim; i++) {
+            s.x[i] += s.xb[i];
+        }
         if (pos == 0 && l == 0) check("pos0_l0_after_ffn", s.x.data());
     }
 
     // TODO 14: x = rmsnorm(x, rms_final);  logits = wcls @ x
+    rmsnorm(s.x.data(), s.x.data(), w.rms_final, dim);
+    matvec(s.logits.data(), s.x.data(), w.wcls, dim, c.vocab_size);
     return s.logits.data();
 }
 
