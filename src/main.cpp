@@ -120,17 +120,41 @@ struct RunState {
 // ------------------------------------------------------------------- ops
 // o = w * (x / sqrt(mean(x^2) + 1e-5)).  Must also work when o == x (in place).
 void rmsnorm(float* o, const float* x, const float* w, int n) {
-    // TODO 1
+    float ss =0.0f;
+    for(int i = 0; i<n; i++){
+        ss+= x[i]*x[i];
+    }
+    float inv = 1.0f / sqrtf(ss/n + 1e-5f);
+    for(int i = 0; i<n; i++){
+        o[i] = w[i] * x[i] * inv;
+    }
 }
 
 // out[i] = dot(W[i, :], x) for i in [0, d).  W is row-major (d x n).
 void matvec(float* out, const float* x, const float* W, int n, int d) {
-    // TODO 2
+    for (int i = 0; i < d; i++) {
+    float sum = 0.0f;
+    for (int j = 0; j < n; j++) {
+        sum += W[(size_t)i * n + j] * x[j];
+    }
+    out[i] = sum;
+    }
 }
 
 // softmax in place over x[0..n). Subtract the max first for numerical stability.
 void softmax(float* x, int n) {
-    // TODO 3
+    float mx = x[0];
+for (int i = 1; i < n; i++) {
+    if (x[i] > mx) mx = x[i];
+}
+float sum = 0.0f;
+for (int i = 0; i < n; i++) {
+    x[i] = expf(x[i] - mx);
+    sum += x[i];
+}
+for (int i = 0; i < n; i++) {
+    x[i] /= sum;
+}
 }
 
 // Rotate consecutive pairs (v[i], v[i+1]) for i = 0,2,4,... inside every head.
@@ -138,7 +162,15 @@ void softmax(float* x, int n) {
 //   v[i]   = v0*cos - v1*sin
 //   v[i+1] = v0*sin + v1*cos
 void rope(float* vec, int len, int pos, int head_size) {
-    // TODO 4
+    for (int i = 0; i < len; i += 2) {
+    int head_dim = i % head_size;
+    float freq = 1.0f / powf(10000.0f, head_dim / (float)head_size);
+    float val = pos * freq;
+    float fcr = cosf(val), fci = sinf(val);
+    float v0 = vec[i], v1 = vec[i + 1];
+    vec[i]     = v0 * fcr - v1 * fci;
+    vec[i + 1] = v0 * fci + v1 * fcr;
+}
 }
 
 // ---------------------------------------------------------------- forward
