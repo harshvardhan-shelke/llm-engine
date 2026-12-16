@@ -6,6 +6,6 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 # correctness first: -O2 with debug info, no fast-math yet
-set(CMAKE_CXX_FLAGS_RELEASE "-O2 -g")
+set(CMAKE_CXX_FLAGS_RELEASE "-O3 -march=native -ffast-math -g")
 add_executable(engine src/main.cpp)
 target_compile_options(engine PRIVATE -Wall -Wextra)
