@@ -1,6 +1,7 @@
 // llm-engine v0: naive, single-threaded, fp32 Llama inference.
 // Goal of this phase: match the NumPy reference (golden/ files) exactly. Speed comes later.
 #include <cmath>
+#include<chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -302,6 +303,30 @@ int main(int argc, char** argv) {
         snprintf(name, sizeof name, "logits_pos%d", pos);
         if (!check(name, logits)) fails++;
     }
+    // greedy generation: token ids must match what reference.py generated
+{
+    RunState g(m);
+    int token = prompt[0], mismatches = 0, steps = (int)gen.size();
+    if (steps > m.c.seq_len) steps = m.c.seq_len;
+    auto t0 = std::chrono::steady_clock::now();
+    for (int pos = 0; pos < steps; pos++) {
+        float* logits = forward(m, g, token, pos);
+        int next;
+        if (pos + 1 < (int)prompt.size()) {
+            next = prompt[pos + 1];          // still feeding the prompt
+        } else {
+            next = 0;                        // argmax over the logits
+            for (int i = 1; i < m.c.vocab_size; i++)
+                if (logits[i] > logits[next]) next = i;
+        }
+        if (next != gen[pos]) mismatches++;
+        token = next;
+    }
+    double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    printf("generated %d tokens in %.3fs = %.1f tok/s, %d mismatches vs golden\n",
+           steps, secs, steps / secs, mismatches);
+    if (mismatches) fails++;
+}
     printf(fails ? "\n%d check(s) failed\n" : "\nALL GOOD: matches the NumPy reference\n", fails);
     return fails != 0;
 }
