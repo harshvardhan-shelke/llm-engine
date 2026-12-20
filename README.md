@@ -19,7 +19,7 @@ tokenizer from [llama2.c](https://github.com/karpathy/llama2.c).
 - [x] Greedy generation + tokens/sec timer
 - [x] OpenMP multithreading
 - [x] C++ tokenizer (BPE) and text prompt mode
-- [ ] Larger models (42M, 110M)
+- [x] Larger models (42M, 110M)
 - [ ] int8 quantization
 - [ ] TinyLlama-1.1B
 - [ ] Benchmark vs llama.cpp
