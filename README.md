@@ -53,3 +53,16 @@ generate identical tokens (0 mismatches).
 
 Scaling flattens at about 4 threads (memory bandwidth) and drops at 12, where thread
 start-up and synchronization costs outweigh the work in the model's small matrix multiplies.
+
+### Model size scaling (fp32)
+
+| Model | Size | 1 thread (tok/s) | 4 threads (tok/s) | Speedup | Weight traffic at 4 threads |
+|---|---|---|---|---|---|
+| stories15M | 61 MB | 317 | 619 | 1.95x | ~38 GB/s |
+| stories42M | 168 MB | 114 | 225 | 1.96x | ~38 GB/s |
+| stories110M | 438 MB | 34 | 76 | 2.24x | ~33 GB/s |
+
+Every token reads all the weights once, so tok/s × model size is the memory traffic. At 4 threads
+all three models land at roughly 33-38 GB/s, which is about what this laptop's dual-channel DDR4
+can deliver. The engine is memory-bandwidth bound, so the next step is reading fewer bytes per
+weight: int8 quantization.
