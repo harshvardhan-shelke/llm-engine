@@ -274,6 +274,86 @@ float* forward(const Model& m, RunState& s, int token, int pos) {
 }
 
 // ------------------------------------------------------------------- main
+// ------------------------------------------------------------- tokenizer
+struct Tokenizer {
+    std::vector<std::string> vocab;
+    std::vector<float> scores;
+    std::unordered_map<std::string, int> index;
+};
+
+bool load_tokenizer(const char* path, int vocab_size, Tokenizer& t) {
+    FILE* f = fopen(path, "rb");
+    if (!f) { perror("tokenizer"); return false; }
+    int max_len;
+    if (fread(&max_len, sizeof(int), 1, f) != 1) return false;
+    for (int i = 0; i < vocab_size; i++) {
+        float score;
+        int len;
+        if (fread(&score, sizeof(float), 1, f) != 1) return false;
+        if (fread(&len, sizeof(int), 1, f) != 1) return false;
+        std::string piece(len, '\0');
+        if (len > 0 && fread(&piece[0], 1, len, f) != (size_t)len) return false;
+        t.vocab.push_back(piece);
+        t.scores.push_back(score);
+        t.index[piece] = i;
+    }
+    fclose(f);
+    return true;
+}
+
+// number of bytes in the UTF-8 character that starts with byte c
+int utf8_len(unsigned char c) {
+    if (c < 0x80) return 1;
+    if ((c >> 5) == 0x6) return 2;
+    if ((c >> 4) == 0xE) return 3;
+    if ((c >> 3) == 0x1E) return 4;
+    return 1;
+}
+
+// Turn a token id into the text to print.
+std::string decode_piece(const Tokenizer& t, int prev, int tok) {
+    std::string p = t.vocab[tok];
+    if (prev == 1 && !p.empty() && p[0] == ' ') p = p.substr(1);
+unsigned int byte;
+if (p.size() == 6 && sscanf(p.c_str(), "<0x%02X>", &byte) == 1) p = std::string(1, (char)byte);
+    return p;
+}
+
+// Turn text into token ids (same algorithm as Tokenizer.encode in reference.py)
+std::vector<int> encode(const Tokenizer& t, const std::string& text, bool bos) {
+    if (ptoks.empty()) { fprintf(stderr, "encode() returned no tokens\n"); return 1; }
+    std::vector<int> toks;
+    if (bos) toks.push_back(1);
+if (!text.empty()) toks.push_back(t.index.at(" "));
+
+// split the text into characters and look each one up
+for (size_t i = 0; i < text.size();) {
+    int len = utf8_len((unsigned char)text[i]);
+    std::string ch = text.substr(i, len);
+    auto it = t.index.find(ch);
+    if (it != t.index.end()) toks.push_back(it->second);
+    else for (unsigned char b : ch) toks.push_back(b + 3);   // byte fallback
+    i += len;
+}
+
+// repeatedly merge the best-scoring adjacent pair
+while (true) {
+    float best_score = -1e10f;
+    int best_i = -1, best_id = -1;
+    for (size_t i = 0; i + 1 < toks.size(); i++) {
+        auto it = t.index.find(t.vocab[toks[i]] + t.vocab[toks[i + 1]]);
+        if (it != t.index.end() && t.scores[it->second] > best_score) {
+            best_score = t.scores[it->second];
+            best_i = (int)i;
+            best_id = it->second;
+        }
+    }
+    if (best_i == -1) break;
+    toks[best_i] = best_id;
+    toks.erase(toks.begin() + best_i + 1);
+}
+    return toks;
+}
 std::vector<int> read_line_ints(FILE* f) {
     std::vector<int> v;
     char buf[1 << 16];
@@ -291,7 +371,41 @@ int main(int argc, char** argv) {
     if (!load_model(argv[1], m)) return 1;
     printf("dim=%d hidden=%d layers=%d heads=%d kv_heads=%d vocab=%d seq_len=%d\n", m.c.dim,
            m.c.hidden_dim, m.c.n_layers, m.c.n_heads, m.c.n_kv_heads, m.c.vocab_size, m.c.seq_len);
+        // text mode:  ./engine model.bin tokenizer.bin "prompt" [steps]
+    if (argc >= 4) {
+        Tokenizer tok;
+        if (!load_tokenizer(argv[2], m.c.vocab_size, tok)) return 1;
+        std::vector<int> ptoks = encode(tok, argv[3], true);
+        int steps = argc > 4 ? atoi(argv[4]) : 100;
+        if (steps > m.c.seq_len) steps = m.c.seq_len;
+        RunState g(m);
+        int token = ptoks[0];
+        auto t0 = std::chrono::steady_clock::now();
+        int done = 0;
+        for (int pos = 0; pos < steps; pos++) {
+            float* logits = forward(m, g, token, pos);
+            int next;
+            if (pos + 1 < (int)ptoks.size()) {
+                next = ptoks[pos + 1];
+            } else {
+                next = 0;
+                for (int i = 1; i < m.c.vocab_size; i++)
+                    if (logits[i] > logits[next]) next = i;
+            }
+            done++;
+            if (next == 1) break;
+            std::string piece = decode_piece(tok, token, next);
+            fwrite(piece.data(), 1, piece.size(), stdout);
+            fflush(stdout);
+            token = next;
+        }
+        double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        printf("\n\n[%d tokens in %.3fs = %.1f tok/s]\n", done, secs, done / secs);
+        return 0;
+    }
 
+    g_verify = true;
+    
     FILE* f = fopen("golden/tokens.txt", "r");
     if (!f) { fprintf(stderr, "run reference.py first (golden/tokens.txt missing)\n"); return 1; }
     std::vector<int> prompt = read_line_ints(f), gen = read_line_ints(f);
