@@ -133,6 +133,7 @@ void rmsnorm(float* o, const float* x, const float* w, int n) {
 
 // out[i] = dot(W[i, :], x) for i in [0, d).  W is row-major (d x n).
 void matvec(float* out, const float* x, const float* W, int n, int d) {
+    #pragma omp parallel for
     for (int i = 0; i < d; i++) {
     float sum = 0.0f;
     for (int j = 0; j < n; j++) {

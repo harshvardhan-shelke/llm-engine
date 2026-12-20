@@ -5,7 +5,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
-# correctness first: -O2 with debug info, no fast-math yet
 set(CMAKE_CXX_FLAGS_RELEASE "-O3 -march=native -ffast-math -g")
+
+find_package(OpenMP REQUIRED)
 add_executable(engine src/main.cpp)
 target_compile_options(engine PRIVATE -Wall -Wextra)
+target_link_libraries(engine PRIVATE OpenMP::OpenMP_CXX)
