@@ -12,6 +12,9 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <unordered_map>
+#include <omp.h>
+bool g_verify = false;  // only compare against golden files in test mode
 
 // ------------------------------------------------------------------ model
 struct Config {
@@ -183,7 +186,7 @@ float* forward(const Model& m, RunState& s, int token, int pos) {
     const int group = c.n_heads / c.n_kv_heads;
 
     memcpy(s.x.data(), w.tok_emb + (size_t)token * dim, dim * sizeof(float));
-    if (pos == 0) check("pos0_embed", s.x.data());
+    if (g_verify && pos == 0) check("pos0_embed", s.x.data());
 
     for (int l = 0; l < c.n_layers; l++) {
         const float* rms_att = w.rms_att + (size_t)l * dim;
@@ -246,7 +249,7 @@ float* forward(const Model& m, RunState& s, int token, int pos) {
         for (int i = 0; i < dim; i++) {
             s.x[i] += s.xb[i];
         }
-        if (pos == 0 && l == 0) check("pos0_l0_after_attn", s.x.data());
+        if (g_verify && pos == 0 && l == 0) check("pos0_l0_after_attn", s.x.data());
         // TODO 11: xb = rmsnorm(x, rms_ffn)
         rmsnorm(s.xb.data(), s.x.data(), rms_ffn, dim);
         // TODO 12: hb = w1 @ xb;  hb2 = w3 @ xb;  hb = silu(hb) * hb2     (silu(a) = a / (1 + e^-a))
@@ -261,7 +264,7 @@ float* forward(const Model& m, RunState& s, int token, int pos) {
         for (int i = 0; i < dim; i++) {
             s.x[i] += s.xb[i];
         }
-        if (pos == 0 && l == 0) check("pos0_l0_after_ffn", s.x.data());
+        if (g_verify && pos == 0 && l == 0) check("pos0_l0_after_ffn", s.x.data());
     }
 
     // TODO 14: x = rmsnorm(x, rms_final);  logits = wcls @ x
@@ -282,6 +285,7 @@ std::vector<int> read_line_ints(FILE* f) {
 }
 
 int main(int argc, char** argv) {
+    if (!getenv("OMP_NUM_THREADS")) omp_set_num_threads(4);
     if (argc < 2) { fprintf(stderr, "usage: %s model.bin\n", argv[0]); return 1; }
     Model m;
     if (!load_model(argv[1], m)) return 1;

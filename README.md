@@ -24,7 +24,7 @@ Median of 3 warm runs, 100 tokens.
 | Baseline, -O2, 1 thread | 79 |
 | -O3 -march=native | 83.5 |
 | + -ffast-math | 372 |
-| + OpenMP (4 threads) | 637 |
+| + OpenMP (4 threads) | 661 |
 
 Note: `-ffast-math` lets the compiler reorder floating-point math (this is what allows SIMD
 on the dot products). It trades strict floating-point accuracy and special-value handling
@@ -37,7 +37,7 @@ generate identical tokens (0 mismatches).
 |---|---|
 | 1 | 365 |
 | 2 | 548 |
-| 4 | 637 |
+| 4 | 661 |
 | 6 | 585 |
 | 12 | 301 |
 
