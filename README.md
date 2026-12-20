@@ -2,16 +2,26 @@
 
 A Llama-architecture LLM inference engine written from scratch in C++.
 
+## Usage
+
+```bash
+cmake -S . -B build && cmake --build build
+./build/engine stories15M.bin tokenizer.bin "Once upon a time" 100
+```
+
+Models: [karpathy/tinyllamas](https://huggingface.co/karpathy/tinyllamas) (llama2.c format),
+tokenizer from [llama2.c](https://github.com/karpathy/llama2.c).
+
 ## Status
 
 - [x] NumPy reference forward pass
 - [x] C++ fp32 forward pass, matches reference
 - [x] Greedy generation + tokens/sec timer
 - [x] OpenMP multithreading
-- [ ] C++ tokenizer
-- [ ] AVX2 SIMD (hand-written)
+- [x] C++ tokenizer (BPE) and text prompt mode
+- [ ] Larger models (42M, 110M)
 - [ ] int8 quantization
-- [ ] Bigger model (TinyLlama / Qwen)
+- [ ] TinyLlama-1.1B
 - [ ] Benchmark vs llama.cpp
 
 ## Benchmarks
